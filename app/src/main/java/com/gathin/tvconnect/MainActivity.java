@@ -92,6 +92,7 @@ public class MainActivity extends Activity {
 
         step(page, "١", "إذن الإشعارات", allowed ? "مفعّل" : "اضغط للتفعيل", allowed,
                 () -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        if (!allowed && android.os.Build.VERSION.SDK_INT >= 33) unlockHelp(page);
         step(page, "٢", "ربط التلفاز", linked ? (reached ? "مربوط" : "لا يمكن الوصول للتلفاز. اضغط للمحاولة")
                 : "امسح رمز QR الظاهر على التلفاز بكاميرا الهاتف", linked && reached, this::refresh);
 
@@ -125,6 +126,33 @@ public class MainActivity extends Activity {
         scroll.setFitsSystemWindows(true);
         scroll.addView(page);
         setContentView(scroll);
+    }
+
+    /** Android blocks notification access for apps installed outside the store until the user lifts it. */
+    private void unlockHelp(LinearLayout page) {
+        LinearLayout card = card(page);
+        card.setGravity(Gravity.START);
+        card.addView(text("🔒  الإذن مقفل أو رمادي؟", 17, 0xFFFFB020, true));
+        card.addView(text("يقيّد النظام أحياناً التطبيقات المثبتة من خارج المتجر. فك القيد مرة واحدة:", 13, SOFT, false));
+        String[] steps = {
+                "١. اضغط «إذن الإشعارات» أعلاه وحاول تفعيله، حتى تظهر رسالة التقييد. هذه الخطوة ضرورية.",
+                "٢. ارجع إلى هنا واضغط «فتح إعدادات التطبيق».",
+                "٣. اضغط النقاط الثلاث ⋮ في زاوية الشاشة، ثم «السماح بالإعدادات المقيّدة».",
+                "٤. ارجع واضغط «إذن الإشعارات» وفعّله."};
+        for (String line : steps) {
+            TextView t = text(line, 14, 0xFFFFFFFF, false);
+            t.setPadding(0, dp(10), 0, 0);
+            card.addView(t);
+        }
+        TextView open = text("فتح إعدادات التطبيق", 15, 0xFFFFFFFF, true);
+        open.setGravity(Gravity.CENTER);
+        open.setPadding(0, dp(12), 0, dp(12));
+        open.setBackground(round(ACCENT, 16));
+        open.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", getPackageName(), null))));
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
+        at.topMargin = dp(14);
+        card.addView(open, at);
     }
 
     private void step(LinearLayout page, String number, String title, String detail, boolean done, Runnable tap) {
