@@ -2,26 +2,32 @@ package com.gathin.tvconnect;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.widget.Button;
-import android.widget.CheckBox;
+import android.view.Gravity;
+import android.view.View;
+import android.view.animation.AlphaAnimation;
+import android.view.animation.Animation;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.util.HashSet;
-import java.util.Set;
-import java.util.TreeMap;
+import java.util.List;
 
-/** Pairing, notification access and the list of apps to forward. Nothing is chosen by default. */
+/** Two steps only: allow notifications, link the TV. The TV's pulses decide which apps are read. */
 public class MainActivity extends Activity {
+    private static final int BACK = 0xFF0B0E1A, CARD = 0xFF161B2E, SOFT = 0xFF9AA3C0, GOOD = 0xFF00D9A5, ACCENT = 0xFF6C5CFF;
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        getWindow().setStatusBarColor(BACK);
+        getWindow().setNavigationBarColor(BACK);
         pair(getIntent());
     }
 
@@ -33,65 +39,147 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         draw();
+        refresh();
+    }
+
+    private void refresh() {
+        if (!Link.sp(this).contains("host")) return;
+        new Thread(() -> {
+            boolean ok = Link.sync(this);
+            runOnUiThread(() -> {
+                Link.sp(this).edit().putBoolean("reached", ok).apply();
+                if (!isFinishing()) draw();
+            });
+        }).start();
     }
 
     private void pair(Intent i) {
         Uri u = i.getData();
         if (u == null || u.getQueryParameter("h") == null || u.getQueryParameter("k") == null) return;
         String host = u.getQueryParameter("h"), key = u.getQueryParameter("k");
-        String asked = u.getQueryParameter("apps");
         i.setData(null);
-        Set<String> wanted = new HashSet<>();
-        StringBuilder names = new StringBuilder();
-        for (String a : asked == null ? new String[0] : asked.split(",")) {
-            try {
-                names.append("\n• ").append(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(a, 0)));
-                wanted.add(a);
-            } catch (PackageManager.NameNotFoundException notInstalled) { }
-        }
         // a link could come from anywhere, so the user confirms the TV
-        new android.app.AlertDialog.Builder(this).setMessage("الربط مع التلفاز " + host + "؟" + (wanted.isEmpty() ? "" : "\n\nوإرسال إشعارات:" + names))
+        new android.app.AlertDialog.Builder(this).setMessage("الربط مع التلفاز " + host + "؟")
                 .setPositiveButton("ربط", (d, w) -> {
-                    SharedPreferences sp = getSharedPreferences("c", 0);
-                    Set<String> chosen = new HashSet<>(sp.getStringSet("apps", new HashSet<>()));
-                    chosen.addAll(wanted);
-                    sp.edit().putString("host", host).putString("key", key).putStringSet("apps", chosen).apply();
+                    Link.sp(this).edit().clear().putString("host", host).putString("key", key).apply();
                     draw();
+                    refresh();
                 }).setNegativeButton("إلغاء", null).show();
     }
 
     private void draw() {
-        SharedPreferences sp = getSharedPreferences("c", 0);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(40, 80, 40, 80);
-        TextView state = new TextView(this);
         String access = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
-        state.setText((sp.contains("host") ? "مربوط: " + sp.getString("host", "") : "امسح رمز QR الظاهر على التلفاز بكاميرا الهاتف")
-                + (access != null && access.contains(getPackageName()) ? "\nإذن الإشعارات: مفعّل" : "\nإذن الإشعارات: غير مفعّل")
-                + "\n\nاختر التطبيقات التي تُرسل إشعاراتها إلى التلفاز:");
-        box.addView(state);
-        Button allow = new Button(this);
-        allow.setText("إذن الوصول للإشعارات");
-        allow.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
-        box.addView(allow);
-        PackageManager pm = getPackageManager();
-        TreeMap<String, String> apps = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0))
-            apps.put(r.loadLabel(pm) + "  (" + r.activityInfo.packageName + ")", r.activityInfo.packageName);
-        for (java.util.Map.Entry<String, String> a : apps.entrySet()) {
-            CheckBox c = new CheckBox(this);
-            c.setText(a.getKey());
-            c.setChecked(sp.getStringSet("apps", new HashSet<>()).contains(a.getValue()));
-            c.setOnCheckedChangeListener((v, on) -> {
-                Set<String> chosen = new HashSet<>(sp.getStringSet("apps", new HashSet<>()));
-                if (on) chosen.add(a.getValue()); else chosen.remove(a.getValue());
-                sp.edit().putStringSet("apps", chosen).apply();
-            });
-            box.addView(c);
+        boolean allowed = access != null && access.contains(getPackageName() + "/");
+        boolean linked = Link.sp(this).contains("host"), reached = Link.sp(this).getBoolean("reached", false);
+        LinearLayout page = column();
+        page.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        page.setPadding(dp(20), dp(36), dp(20), dp(36));
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        page.addView(logo, new LinearLayout.LayoutParams(dp(96), dp(96)));
+        center(page, text("My TV Connect", 26, 0xFFFFFFFF, true));
+        TextView state = text(allowed && linked && reached ? "●  متصل بالتلفاز" : "●  غير جاهز بعد", 15,
+                allowed && linked && reached ? GOOD : 0xFFFFB020, false);
+        center(page, state);
+        if (allowed && linked && reached) {
+            Animation beat = new AlphaAnimation(1f, .35f);
+            beat.setDuration(900);
+            beat.setRepeatMode(Animation.REVERSE);
+            beat.setRepeatCount(Animation.INFINITE);
+            state.startAnimation(beat);
+        }
+
+        step(page, "١", "إذن الإشعارات", allowed ? "مفعّل" : "اضغط للتفعيل", allowed,
+                () -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        step(page, "٢", "ربط التلفاز", linked ? (reached ? "مربوط" : "لا يمكن الوصول للتلفاز. اضغط للمحاولة")
+                : "امسح رمز QR الظاهر على التلفاز بكاميرا الهاتف", linked && reached, this::refresh);
+
+        List<String> apps = Link.list(this, "apps"), pulses = Link.list(this, "pulses");
+        if (linked && !pulses.isEmpty()) {
+            LinearLayout card = card(page);
+            card.addView(text("ما تقرأه نبضاتك", 17, 0xFFFFFFFF, true));
+            card.addView(text(android.text.TextUtils.join("، ", pulses), 13, SOFT, false));
+            PackageManager pm = getPackageManager();
+            for (String a : apps) {
+                String name = a.equals("*") ? "كل التطبيقات" : a;
+                Drawable icon = null;
+                try {
+                    name = pm.getApplicationLabel(pm.getApplicationInfo(a, 0)).toString();
+                    icon = pm.getApplicationIcon(a);
+                } catch (PackageManager.NameNotFoundException notInstalled) { }
+                TextView line = text(name, 15, 0xFFFFFFFF, false);
+                if (icon != null) {
+                    icon.setBounds(0, 0, dp(28), dp(28));
+                    line.setCompoundDrawablesRelative(icon, null, null, null);
+                    line.setCompoundDrawablePadding(dp(10));
+                }
+                line.setPadding(0, dp(10), 0, 0);
+                card.addView(line);
+            }
+            card.addView(text("تحددها النبضات، وتُدار من صلاحياتها في التلفاز.", 12, SOFT, false));
         }
         ScrollView scroll = new ScrollView(this);
-        scroll.addView(box);
+        scroll.setBackgroundColor(BACK);
+        scroll.setFillViewport(true);
+        scroll.setFitsSystemWindows(true);
+        scroll.addView(page);
         setContentView(scroll);
     }
+
+    private void step(LinearLayout page, String number, String title, String detail, boolean done, Runnable tap) {
+        LinearLayout card = card(page);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        TextView dot = text(done ? "✓" : number, 18, 0xFFFFFFFF, true);
+        dot.setGravity(Gravity.CENTER);
+        dot.setBackground(round(done ? GOOD : ACCENT, 99));
+        card.addView(dot, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        LinearLayout words = column();
+        words.setPadding(dp(14), 0, dp(14), 0);
+        words.addView(text(title, 17, 0xFFFFFFFF, true));
+        words.addView(text(detail, 13, SOFT, false));
+        card.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        card.setOnClickListener(v -> tap.run());
+    }
+
+    private LinearLayout card(LinearLayout page) {
+        LinearLayout card = column();
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setBackground(round(CARD, 22));
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
+        at.topMargin = dp(14);
+        page.addView(card, at);
+        return card;
+    }
+
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setGravity(Gravity.CENTER_HORIZONTAL);
+        return l;
+    }
+
+    private void center(LinearLayout page, TextView t) {
+        t.setPadding(0, dp(8), 0, 0);
+        page.addView(t, new LinearLayout.LayoutParams(-2, -2));
+    }
+
+    private TextView text(String s, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private GradientDrawable round(int color, int radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radius));
+        return g;
+    }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 }
