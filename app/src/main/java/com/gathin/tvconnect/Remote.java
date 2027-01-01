@@ -4,16 +4,18 @@ import android.Manifest;
 import android.app.ActivityOptions;
 import android.app.Notification;
 import android.app.PendingIntent;
+import android.app.RemoteInput;
+import android.os.Bundle;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.net.nsd.NsdManager;
-import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 import android.os.Parcelable;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.telecom.TelecomManager;
+
+import org.json.JSONObject;
 
 import java.io.InputStream;
 import java.net.ServerSocket;
@@ -21,15 +23,17 @@ import java.net.Socket;
 import java.util.Locale;
 
 /**
- * The buttons of the TV's pulse: POST /answer, /decline, /open or /mute with "app=package".
- * Only the linked TV's address is answered, and only these four things can be asked.
+ * The buttons of the TV's pulse: POST /tv with a command sealed with the pairing key, so only the linked TV
+ * can ask. The port travels to the TV inside every notification.
  */
 final class Remote {
     private final NotificationListenerService service;
     private ServerSocket server;
-    private NsdManager.RegistrationListener advert;
+    private final java.util.LinkedHashSet<String> used = new java.util.LinkedHashSet<>();
 
     Remote(NotificationListenerService service) { this.service = service; }
+
+    synchronized int port() { return server == null ? 0 : server.getLocalPort(); }
 
     synchronized void start() {
         if (server != null) return;
@@ -46,28 +50,9 @@ final class Remote {
                 } catch (Exception ignored) { }
             }
         }, "tv-remote").start();
-        NsdServiceInfo info = new NsdServiceInfo();
-        info.setServiceName("MyTV Phone " + Build.MODEL);
-        info.setServiceType("_mytvphone._tcp");
-        info.setPort(mine.getLocalPort());
-        advert = new NsdManager.RegistrationListener() {
-            @Override public void onServiceRegistered(NsdServiceInfo s) { }
-            @Override public void onRegistrationFailed(NsdServiceInfo s, int e) { }
-            @Override public void onServiceUnregistered(NsdServiceInfo s) { }
-            @Override public void onUnregistrationFailed(NsdServiceInfo s, int e) { }
-        };
-        try {
-            ((NsdManager) service.getSystemService(Context.NSD_SERVICE)).registerService(info, NsdManager.PROTOCOL_DNS_SD, advert);
-        } catch (RuntimeException e) {
-            advert = null;
-        }
     }
 
     synchronized void stop() {
-        if (advert != null) try {
-            ((NsdManager) service.getSystemService(Context.NSD_SERVICE)).unregisterService(advert);
-        } catch (RuntimeException ignored) { }
-        advert = null;
         if (server != null) try { server.close(); } catch (java.io.IOException ignored) { }
         server = null;
     }
@@ -80,8 +65,6 @@ final class Remote {
 
     private void serve(Socket s) throws Exception {
         s.setSoTimeout(3000);
-        String host = Link.sp(service).getString("host", "");
-        if (!host.startsWith(s.getInetAddress().getHostAddress() + ":")) return;
         InputStream in = s.getInputStream();
         String[] request = line(in).split(" ");
         int length = 0;
@@ -90,30 +73,70 @@ final class Remote {
             if (header.isEmpty()) break;
             if (header.toLowerCase(Locale.US).startsWith("content-length:")) length = Integer.parseInt(header.substring(15).trim());
         }
-        byte[] body = new byte[Math.max(0, Math.min(length, 500))];
+        byte[] body = new byte[Math.max(0, Math.min(length, 4000))];
         for (int n = 0; n < body.length; ) {
             int got = in.read(body, n, body.length - n);
             if (got < 0) break;
             n += got;
         }
-        String text = new String(body, "UTF-8").trim();
-        boolean ok = request.length > 1 && request[0].equals("POST") && text.startsWith("app=")
-                && text.substring(4).matches("[A-Za-z0-9_.]{2,150}") && run(request[1], text.substring(4));
+        String sealed = new String(body, "UTF-8").trim();
+        boolean ok = request.length > 1 && request[0].equals("POST") && request[1].equals("/tv") && run(sealed);
         s.getOutputStream().write(("HTTP/1.1 " + (ok ? "200 OK" : "404 Not Found") + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes("UTF-8"));
     }
 
-    private boolean run(String what, String app) {
+    private boolean run(String sealed) {
         try {
-            switch (what) {
-                case "/answer": return call(app, true);
-                case "/decline": return call(app, false);
-                case "/open": return open(app);
-                case "/mute": return mute(app);
+            JSONObject o = Link.open(service, sealed);
+            // fresh and never seen: a captured command cannot be played again
+            if (o == null || Math.abs(System.currentTimeMillis() - o.optLong("at")) > 120000 || !used.add(sealed)) return false;
+            if (used.size() > 200) used.remove(used.iterator().next());
+            String app = o.optString("app"), key = o.optString("key");
+            switch (o.optString("do")) {
+                case "answer": return call(app, true);
+                case "decline": return call(app, false);
+                case "open": return open(app);
+                case "mute": return mute(app);
+                case "action": return action(key, o.optInt("index"), null);
+                case "reply": return action(key, 0, o.optString("text"));
                 default: return false;
             }
         } catch (Exception failed) {
             return false;
         }
+    }
+
+    /** The buttons a notification shows, without its reply box. */
+    static java.util.List<Notification.Action> buttons(Notification n) {
+        java.util.List<Notification.Action> out = new java.util.ArrayList<>();
+        if (n.actions != null) for (Notification.Action a : n.actions)
+            if (a.getRemoteInputs() == null || a.getRemoteInputs().length == 0) out.add(a);
+        return out;
+    }
+
+    static Notification.Action replyBox(Notification n) {
+        if (n.actions != null) for (Notification.Action a : n.actions)
+            if (a.getRemoteInputs() != null && a.getRemoteInputs().length > 0) return a;
+        return null;
+    }
+
+    private boolean action(String key, int index, String reply) throws Exception {
+        StatusBarNotification[] found = service.getActiveNotifications(new String[]{key});
+        if (found == null || found.length == 0) return false;
+        Notification x = found[0].getNotification();
+        if (reply == null) {
+            java.util.List<Notification.Action> list = buttons(x);
+            if (index < 1 || index > list.size() || list.get(index - 1).actionIntent == null) return false;
+            send(list.get(index - 1).actionIntent);
+            return true;
+        }
+        Notification.Action box = replyBox(x);
+        if (box == null || reply.isEmpty()) return false;
+        Intent fill = new Intent();
+        Bundle words = new Bundle();
+        for (RemoteInput r : box.getRemoteInputs()) words.putCharSequence(r.getResultKey(), reply);
+        RemoteInput.addResultsToIntent(box.getRemoteInputs(), fill, words);
+        box.actionIntent.send(service, 0, fill);
+        return true;
     }
 
     private boolean call(String app, boolean answer) throws Exception {

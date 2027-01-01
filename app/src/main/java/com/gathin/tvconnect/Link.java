@@ -30,6 +30,17 @@ final class Link {
         return x;
     }
 
+    /** A command the TV sealed; null when it was not sealed with our key. */
+    static JSONObject open(Context c, String body) {
+        try {
+            byte[] all = Base64.decode(body, Base64.DEFAULT);
+            byte[] iv = java.util.Arrays.copyOf(all, 12);
+            return new JSONObject(new String(cipher(c, Cipher.DECRYPT_MODE, iv).doFinal(all, 12, all.length - 12), "UTF-8"));
+        } catch (Exception bad) {
+            return null;
+        }
+    }
+
     /** Returns the HTTP code; the reply text goes into "reply" when given. Blocking. */
     static int post(Context c, JSONObject message, StringBuilder reply) throws Exception {
         byte[] iv = new byte[12];
@@ -63,7 +74,7 @@ final class Link {
             byte[] iv = java.util.Arrays.copyOf(all, 12);
             JSONObject o = new JSONObject(new String(cipher(c, Cipher.DECRYPT_MODE, iv).doFinal(all, 12, all.length - 12), "UTF-8"));
             sp(c).edit().putString("apps", o.getJSONArray("apps").toString()).putString("pulses", o.getJSONArray("pulses").toString())
-                    .putLong("synced", System.currentTimeMillis()).apply();
+                    .putInt("tv", o.optInt("v", 1)).putLong("synced", System.currentTimeMillis()).apply();
             return true;
         } catch (Exception unreachable) {
             return false;
