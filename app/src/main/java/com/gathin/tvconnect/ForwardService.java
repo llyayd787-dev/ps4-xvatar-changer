@@ -25,7 +25,8 @@ public class ForwardService extends NotificationListenerService {
     private void forward(StatusBarNotification n, String type) {
         SharedPreferences sp = getSharedPreferences("c", 0);
         Notification x = n.getNotification();
-        if (n.getPackageName().equals(getPackageName()) || (x.flags & Notification.FLAG_GROUP_SUMMARY) != 0 || !sp.contains("host")) return;
+        if (n.getPackageName().equals(getPackageName()) || (x.flags & Notification.FLAG_GROUP_SUMMARY) != 0 || !sp.contains("host")
+                || sp.getLong("muted:" + n.getPackageName(), 0) > System.currentTimeMillis()) return;
         String title = cut(x.extras.getCharSequence(Notification.EXTRA_TITLE), 100);
         String text = cut(x.extras.getCharSequence(Notification.EXTRA_TEXT), 500);
         int max = x.extras.getInt(Notification.EXTRA_PROGRESS_MAX);
@@ -54,7 +55,19 @@ public class ForwardService extends NotificationListenerService {
         });
     }
 
-    @Override public void onListenerConnected() { queue.execute(() -> Link.sync(this)); }
+    private final Remote remote = new Remote(this);
+
+    @Override public void onListenerConnected() {
+        remote.start();
+        queue.execute(() -> Link.sync(this));
+    }
+
+    @Override public void onListenerDisconnected() { remote.stop(); }
+
+    @Override public void onDestroy() {
+        remote.stop();
+        super.onDestroy();
+    }
 
     private static String cut(CharSequence s, int max) {
         String v = s == null ? "" : s.toString();

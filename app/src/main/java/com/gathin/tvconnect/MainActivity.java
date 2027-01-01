@@ -165,6 +165,14 @@ public class MainActivity extends Activity {
         if (!allowed && android.os.Build.VERSION.SDK_INT >= 33) unlockHelp(page);
         step(page, "٢", "ربط التلفاز", linked ? (reached ? "مربوط" : "لا يمكن الوصول للتلفاز. اضغط للمحاولة")
                 : "امسح رمز QR الظاهر على التلفاز بكاميرا الهاتف", linked && reached, () -> { if (linked && !reached) connect(); else refresh(); });
+        if (allowed && linked) {
+            boolean over = Settings.canDrawOverlays(this);
+            step(page, "٣", "فتح التطبيقات من التلفاز", over ? "مفعّل" : "اسمح بالظهور فوق التطبيقات", over,
+                    () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", getPackageName(), null))));
+            boolean calls = checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED;
+            step(page, "٤", "الرد على المكالمات من التلفاز", calls ? "مفعّل" : "اضغط للسماح. يبقى الصوت على الهاتف", calls,
+                    () -> requestPermissions(new String[]{android.Manifest.permission.ANSWER_PHONE_CALLS}, 1));
+        }
         if (linked && reached && pulses.isEmpty()) {
             card(page).addView(text("لا توجد نبضة تستخدم الهاتف بعد. فعّل واحدة على التلفاز واسمح لها بالاتصال.", 14, 0xFFFFB020, false));
         }
