@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private static final int NONE = 0, LINKING = 1, LINKED = 2, FAILED = 3;
     private int linking = NONE;
     private String why = "";
+    private boolean showingCrash;
 
     private static final int BACK = 0xFF0B0E1A, CARD = 0xFF161B2E, SOFT = 0xFF9AA3C0, GOOD = 0xFF00D9A5, ACCENT = 0xFF6C5CFF;
 
@@ -32,18 +33,54 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         getWindow().setStatusBarColor(BACK);
         getWindow().setNavigationBarColor(BACK);
+        String crash = getSharedPreferences("crash", 0).getString("last", null);
+        if (crash != null) { showCrash(crash); return; }
         pair(getIntent());
     }
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        pair(i);
+        setIntent(i);
+        if (!showingCrash) pair(i);
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (showingCrash) return;
         draw();
         refresh();
+    }
+
+    /** The error of the last crash, ready to copy. */
+    private void showCrash(String report) {
+        showingCrash = true;
+        LinearLayout page = column();
+        page.setPadding(dp(20), dp(36), dp(20), dp(36));
+        TextView copy = text("نسخ سبب الخطأ", 18, 0xFFFFFFFF, true);
+        copy.setPadding(dp(20), dp(14), dp(20), dp(14));
+        copy.setBackground(round(ACCENT, 16));
+        copy.setOnClickListener(v -> {
+            ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                    .setPrimaryClip(android.content.ClipData.newPlainText("crash", report));
+            copy.setText("تم النسخ");
+        });
+        page.addView(copy);
+        TextView go = text("متابعة إلى التطبيق", 16, SOFT, false);
+        go.setPadding(dp(20), dp(14), dp(20), dp(14));
+        go.setOnClickListener(v -> {
+            getSharedPreferences("crash", 0).edit().clear().commit();
+            recreate();
+        });
+        page.addView(go);
+        TextView body = text(report, 12, 0xFFFFFFFF, false);
+        body.setTextIsSelectable(true);
+        body.setTextDirection(View.TEXT_DIRECTION_LTR);
+        page.addView(body);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BACK);
+        scroll.setFitsSystemWindows(true);
+        scroll.addView(page);
+        setContentView(scroll);
     }
 
     private void refresh() {

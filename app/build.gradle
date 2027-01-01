@@ -2,7 +2,7 @@ plugins { id "com.android.application" }
 android {
     namespace "com.gathin.tvconnect"
     compileSdk 34
-    defaultConfig { applicationId "com.gathin.tvconnect"; minSdk 26; targetSdk 34; versionCode 5; versionName "1.4" }
+    defaultConfig { applicationId "com.gathin.tvconnect"; minSdk 26; targetSdk 34; versionCode 6; versionName "1.5-test" }
     signingConfigs { mytv { storeFile file("mytv.keystore"); storePassword "mytv1234"; keyAlias "mytv"; keyPassword "mytv1234" } }
     buildTypes { release { signingConfig signingConfigs.mytv } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
