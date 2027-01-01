@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
             boolean ok = Link.sync(this) || Link.find(this);
             runOnUiThread(() -> {
                 Link.sp(this).edit().putBoolean("reached", ok).apply();
+                if (ok && linking == FAILED) linking = NONE;   // the failure is old news
                 if (!isFinishing()) draw();
             });
         }).start();
@@ -113,13 +114,18 @@ public class MainActivity extends Activity {
         draw();
         new Thread(() -> {
             int code = Link.link(this);
+            for (int i = 0; code == -1 && i < 2; i++) {   // a busy Wi-Fi or a TV just waking up
+                try { Thread.sleep(2000); } catch (InterruptedException ignored) { }
+                code = Link.link(this);
+            }
+            int result = code;
             try { Thread.sleep(900); } catch (InterruptedException ignored) { }   // long enough to read
             runOnUiThread(() -> {
-                linking = code == 200 ? LINKED : FAILED;
-                why = code == 409 ? "اضبط الساعة تلقائياً في الهاتف والتلفاز."
-                        : code == 403 ? "الرمز قديم. امسح الرمز الظاهر على التلفاز من جديد."
+                linking = result == 200 ? LINKED : FAILED;
+                why = result == 409 ? "اضبط الساعة تلقائياً في الهاتف والتلفاز."
+                        : result == 403 ? "الرمز قديم. امسح الرمز الظاهر على التلفاز من جديد."
                         : "تأكد أن الهاتف والتلفاز على نفس الشبكة، ونافذة الربط مفتوحة.";
-                Link.sp(this).edit().putBoolean("reached", code == 200).apply();
+                Link.sp(this).edit().putBoolean("reached", result == 200).apply();
                 if (!isFinishing()) draw();
             });
         }).start();
@@ -173,6 +179,7 @@ public class MainActivity extends Activity {
             step(page, "٤", "الرد على المكالمات من التلفاز", calls ? "مفعّل" : "اضغط للسماح. يبقى الصوت على الهاتف", calls,
                     () -> requestPermissions(new String[]{android.Manifest.permission.ANSWER_PHONE_CALLS}, 1));
         }
+        if (allowed && linked) options(page);
         if (linked && reached && pulses.isEmpty()) {
             card(page).addView(text("لا توجد نبضة تستخدم الهاتف بعد. فعّل واحدة على التلفاز واسمح لها بالاتصال.", 14, 0xFFFFB020, false));
         }
@@ -206,6 +213,39 @@ public class MainActivity extends Activity {
         scroll.setFitsSystemWindows(true);
         scroll.addView(page);
         setContentView(scroll);
+    }
+
+    /** A test card for the TV, a pause, and silence while the phone is in the hand. */
+    private void options(LinearLayout page) {
+        android.content.SharedPreferences sp = Link.sp(this);
+        step(page, "▶", "أرسل إشعاراً تجريبياً", "يظهر على التلفاز خلال ثوانٍ", false, this::test);
+        long until = sp.getLong("paused", 0);
+        boolean paused = until > System.currentTimeMillis();
+        step(page, "⏸", "إيقاف مؤقت لساعة", paused ? "متوقف حتى " + android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(until))
+                + ". اضغط للاستئناف" : "لا يصل شيء إلى التلفاز أثناءه", paused, () -> {
+            sp.edit().putLong("paused", paused ? 0 : System.currentTimeMillis() + 3600000L).apply();
+            draw();
+        });
+        boolean away = sp.getBoolean("away_only", false);
+        step(page, "☾", "فقط عندما لا أستخدم الهاتف", away ? "مفعّل. المكالمات تصل دائماً" : "اضغط للتفعيل", away, () -> {
+            sp.edit().putBoolean("away_only", !away).apply();
+            draw();
+        });
+    }
+
+    private void test() {
+        new Thread(() -> {
+            int code;
+            try {
+                code = Link.post(this, new org.json.JSONObject().put("type", "notification").put("app", getPackageName())
+                        .put("appName", "My TV Connect").put("title", "إشعار تجريبي").put("text", "الربط يعمل، وإشعاراتك ستظهر هنا.")
+                        .put("category", "msg").put("key", "test").put("icon", ForwardService.icon(this, getPackageName())), null);
+            } catch (Exception unreachable) {
+                code = -1;
+            }
+            String said = code == 200 ? "أُرسل إلى التلفاز" : "لم يصل. تأكد أن التلفاز يعمل وعلى نفس الشبكة";
+            runOnUiThread(() -> android.widget.Toast.makeText(this, said, android.widget.Toast.LENGTH_SHORT).show());
+        }).start();
     }
 
     /** Android blocks notification access for apps installed outside the store until the user lifts it. */
