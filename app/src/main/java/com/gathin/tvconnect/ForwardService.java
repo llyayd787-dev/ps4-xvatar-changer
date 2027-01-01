@@ -67,7 +67,8 @@ public class ForwardService extends NotificationListenerService {
             try {
                 if (Link.post(this, message, null) != 429) return;
             } catch (java.io.IOException retry) {
-                // the TV is off or away
+                // the TV is off or away, or its address changed
+                if (i == 1) Link.find(this);
             } catch (Exception broken) {
                 return;
             }

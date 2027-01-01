@@ -70,6 +70,62 @@ final class Link {
         }
     }
 
+    /** One pairing attempt. Returns 200, the TV's error code, or -1 when it cannot be reached. Blocking. */
+    static int link(Context c) {
+        try {
+            int code = post(c, new JSONObject().put("type", "hello"), null);
+            if (code != 200) return code;
+            return sync(c) ? 200 : -1;
+        } catch (Exception unreachable) {
+            return -1;
+        }
+    }
+
+    /** Looks for the TV after its address changed. Only the TV holding our key can answer a sync. */
+    static synchronized boolean find(Context c) {
+        android.net.nsd.NsdManager nsd = (android.net.nsd.NsdManager) c.getSystemService(Context.NSD_SERVICE);
+        java.util.concurrent.LinkedBlockingQueue<android.net.nsd.NsdServiceInfo> seen = new java.util.concurrent.LinkedBlockingQueue<>();
+        android.net.nsd.NsdManager.DiscoveryListener listener = new android.net.nsd.NsdManager.DiscoveryListener() {
+            @Override public void onDiscoveryStarted(String t) { }
+            @Override public void onDiscoveryStopped(String t) { }
+            @Override public void onStartDiscoveryFailed(String t, int e) { }
+            @Override public void onStopDiscoveryFailed(String t, int e) { }
+            @Override public void onServiceLost(android.net.nsd.NsdServiceInfo s) { }
+            @Override public void onServiceFound(android.net.nsd.NsdServiceInfo s) { seen.add(s); }
+        };
+        String old = sp(c).getString("host", "");
+        try {
+            nsd.discoverServices("_mytvlink._tcp", android.net.nsd.NsdManager.PROTOCOL_DNS_SD, listener);
+        } catch (RuntimeException e) {
+            return false;
+        }
+        try {
+            long end = System.currentTimeMillis() + 5000;
+            while (System.currentTimeMillis() < end) {
+                android.net.nsd.NsdServiceInfo s = seen.poll(500, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (s == null) continue;
+                java.util.concurrent.LinkedBlockingQueue<String> at = new java.util.concurrent.LinkedBlockingQueue<>();
+                nsd.resolveService(s, new android.net.nsd.NsdManager.ResolveListener() {
+                    @Override public void onResolveFailed(android.net.nsd.NsdServiceInfo x, int e) { at.add(""); }
+                    @Override public void onServiceResolved(android.net.nsd.NsdServiceInfo x) {
+                        at.add(x.getHost() instanceof java.net.Inet4Address ? x.getHost().getHostAddress() + ":" + x.getPort() : "");
+                    }
+                });
+                String host = at.poll(2, java.util.concurrent.TimeUnit.SECONDS);
+                if (host == null || host.isEmpty()) continue;
+                sp(c).edit().putString("host", host).commit();
+                if (sync(c)) return true;
+                sp(c).edit().putString("host", old).commit();
+            }
+        } catch (InterruptedException stop) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException ignored) {
+        } finally {
+            try { nsd.stopServiceDiscovery(listener); } catch (RuntimeException ignored) { }
+        }
+        return false;
+    }
+
     static List<String> list(Context c, String key) {
         List<String> out = new ArrayList<>();
         try {

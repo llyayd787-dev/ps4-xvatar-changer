@@ -22,6 +22,10 @@ import java.util.List;
 
 /** Two steps only: allow notifications, link the TV. The TV's pulses decide which apps are read. */
 public class MainActivity extends Activity {
+    private static final int NONE = 0, LINKING = 1, LINKED = 2, FAILED = 3;
+    private int linking = NONE;
+    private String why = "";
+
     private static final int BACK = 0xFF0B0E1A, CARD = 0xFF161B2E, SOFT = 0xFF9AA3C0, GOOD = 0xFF00D9A5, ACCENT = 0xFF6C5CFF;
 
     @Override protected void onCreate(Bundle b) {
@@ -43,9 +47,9 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
-        if (!Link.sp(this).contains("host")) return;
+        if (!Link.sp(this).contains("host") || linking == LINKING) return;
         new Thread(() -> {
-            boolean ok = Link.sync(this);
+            boolean ok = Link.sync(this) || Link.find(this);
             runOnUiThread(() -> {
                 Link.sp(this).edit().putBoolean("reached", ok).apply();
                 if (!isFinishing()) draw();
@@ -62,15 +66,33 @@ public class MainActivity extends Activity {
         new android.app.AlertDialog.Builder(this).setMessage("الربط مع التلفاز " + host + "؟")
                 .setPositiveButton("ربط", (d, w) -> {
                     Link.sp(this).edit().clear().putString("host", host).putString("key", key).apply();
-                    draw();
-                    refresh();
+                    connect();
                 }).setNegativeButton("إلغاء", null).show();
+    }
+
+    private void connect() {
+        if (linking == LINKING) return;
+        linking = LINKING;
+        draw();
+        new Thread(() -> {
+            int code = Link.link(this);
+            try { Thread.sleep(900); } catch (InterruptedException ignored) { }   // long enough to read
+            runOnUiThread(() -> {
+                linking = code == 200 ? LINKED : FAILED;
+                why = code == 409 ? "اضبط الساعة تلقائياً في الهاتف والتلفاز."
+                        : code == 403 ? "الرمز قديم. امسح الرمز الظاهر على التلفاز من جديد."
+                        : "تأكد أن الهاتف والتلفاز على نفس الشبكة، ونافذة الربط مفتوحة.";
+                Link.sp(this).edit().putBoolean("reached", code == 200).apply();
+                if (!isFinishing()) draw();
+            });
+        }).start();
     }
 
     private void draw() {
         String access = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
         boolean allowed = access != null && access.contains(getPackageName() + "/");
         boolean linked = Link.sp(this).contains("host"), reached = Link.sp(this).getBoolean("reached", false);
+        List<String> apps = Link.list(this, "apps"), pulses = Link.list(this, "pulses");
         LinearLayout page = column();
         page.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         page.setPadding(dp(20), dp(36), dp(20), dp(36));
@@ -90,13 +112,26 @@ public class MainActivity extends Activity {
             state.startAnimation(beat);
         }
 
+        if (linking != NONE) {
+            LinearLayout card = card(page);
+            card.addView(text(linking == LINKING ? "جاري ربط الهاتف…" : linking == LINKED ? "✓ تم ربط الهاتف" : "✕ فشل ربط الهاتف", 20,
+                    linking == LINKING ? 0xFFFFFFFF : linking == LINKED ? GOOD : 0xFFFF453A, true));
+            if (linking == LINKING) card.addView(new android.widget.ProgressBar(this));
+            if (linking == FAILED) {
+                card.addView(text(why + "\nاضغط هنا لإعادة المحاولة.", 14, SOFT, false));
+                card.setOnClickListener(v -> connect());
+            }
+        }
+
         step(page, "١", "إذن الإشعارات", allowed ? "مفعّل" : "اضغط للتفعيل", allowed,
                 () -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         if (!allowed && android.os.Build.VERSION.SDK_INT >= 33) unlockHelp(page);
         step(page, "٢", "ربط التلفاز", linked ? (reached ? "مربوط" : "لا يمكن الوصول للتلفاز. اضغط للمحاولة")
-                : "امسح رمز QR الظاهر على التلفاز بكاميرا الهاتف", linked && reached, this::refresh);
+                : "امسح رمز QR الظاهر على التلفاز بكاميرا الهاتف", linked && reached, () -> { if (linked && !reached) connect(); else refresh(); });
+        if (linked && reached && pulses.isEmpty()) {
+            card(page).addView(text("لا توجد نبضة تستخدم الهاتف بعد. فعّل واحدة على التلفاز واسمح لها بالاتصال.", 14, 0xFFFFB020, false));
+        }
 
-        List<String> apps = Link.list(this, "apps"), pulses = Link.list(this, "pulses");
         if (linked && !pulses.isEmpty()) {
             LinearLayout card = card(page);
             card.addView(text("ما تقرأه نبضاتك", 17, 0xFFFFFFFF, true));
