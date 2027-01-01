@@ -26,6 +26,7 @@ public class MainActivity extends Activity {
     private int linking = NONE;
     private String why = "";
     private boolean showingCrash;
+    private ScrollView shown;
 
     private static final int BACK = 0xFF0B0E1A, CARD = 0xFF161B2E, SOFT = 0xFF9AA3C0, GOOD = 0xFF00D9A5, ACCENT = 0xFF6C5CFF;
 
@@ -212,7 +213,10 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setFitsSystemWindows(true);
         scroll.addView(page);
+        int y = shown == null ? 0 : shown.getScrollY();   // redrawing keeps the reader's place
+        shown = scroll;
         setContentView(scroll);
+        if (y > 0) scroll.post(() -> scroll.scrollTo(0, y));
     }
 
     /** A test card for the TV, a pause, and silence while the phone is in the hand. */
